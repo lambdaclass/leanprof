@@ -1,7 +1,5 @@
 # Hunting a 6.84 GiB bug in Lean 4 (and profiling all 8,624 modules of Mathlib)
 
-*Draft for the LambdaClass blog.*
-
 A few months ago we tried to speed up the tokenizer in [lean-compiler-backend](https://github.com/unbalancedparentheses/lean-compiler-backend), a QBE-compatible compiler backend written in Lean 4. The old version was a `for c in source` loop with seven `let mut` variables. Lean compiled that into a `WellFounded.opaqueFix₃` loop that allocated seven constructor cells per input byte: 4.07 million allocations just to tokenize 562 KB of zlib.
 
 We rewrote it to pass loop state in function arguments and read bytes in place with `getUTF8Byte`. The new version was **30 times slower**.
@@ -16,7 +14,7 @@ Because `tokens` was still live in the other branches, its reference count was 2
 
 A normal sampling profiler (`perf`, `samply`, Instruments) shows you CPU time inside `lean_copy_expand_array`. If you demangle Lean's C symbols, you can see which function called it. What it will not tell you is how many times it copied, how many bytes it moved, whether the value was shared vs. multi-threaded vs. a compile-time constant, or which `lean_inc` in the generated C stole exclusivity.
 
-We built [leanprof](https://github.com/lambdaclass/leanprof) to answer those questions directly — for runtime code, tactic proofs, and parallel Lake builds.
+We built [leanprof](https://github.com/lambdaclass/leanprof) to answer those questions directly, across runtime code, tactic proofs, and parallel Lake builds.
 
 ---
 
@@ -80,36 +78,52 @@ If the extra reference came from a caller rather than the same function, `leanpr
 
 ---
 
-## Four surprises from pointing leanprof at real Lean projects
+## Seven real catches from pointing leanprof at Lean codebases
 
-Once the runtime shims worked, we pointed `leanprof` at real codebases — our own compiler, `doc-gen4`, `LeanProfiler`, and `Lake` itself. Almost every single one turned up something none of us would have guessed by reading the code.
+Once the runtime shims worked, we ran `leanprof` across real Lean projects without modifying a line of their code: our own compilers (`lean-compiler-backend` and `concrete`), `doc-gen4`, `verso`, `lean-regex`, `LeanProfiler`, and `Lake` itself. Nearly every single one turned up something unexpected.
 
 ### 1. A profiler that copied its own event log on every span
 
-While benchmarking `leanprof` against [LeanProfiler](https://github.com/lean-dojo/LeanProfiler), we noticed LeanProfiler's per-span overhead started at 4.6 µs and climbed to **88.5 µs** as a run got longer. We ran `leanprof run` on LeanProfiler itself and saw why immediately: at 4,000 spans, `completeSpan` made **8,002 array copies (61.1 MiB)**.
+While benchmarking `leanprof` against [LeanProfiler](https://github.com/lean-dojo/LeanProfiler), we noticed LeanProfiler's per-span overhead started at 4.6 µs and climbed to **88.5 µs** as a run got longer. Running `leanprof run` on LeanProfiler itself showed why immediately: at 4,000 spans, `completeSpan` made **8,002 array copies (61.1 MiB)**.
 
-LeanProfiler keeps its recorded event array inside a global `Std.Mutex`. In Lean's runtime, any object reachable from more than one thread is marked multi-threaded (`m_rc == 0`) and is *never* updated in place again, even when only one reference exists. Every span pushed onto that array copied every span recorded so far.
+LeanProfiler stores its event array inside a global `Std.Mutex`. In Lean's runtime, any object reachable from more than one thread is marked multi-threaded (`m_rc == 0`) and is *never* updated in place again, even when only one reference exists. Every span pushed onto that array copied every span recorded before it.
 
 ### 2. The copy fix that accidentally added 59,514 allocations
 
-In `lean-compiler-backend`'s `CFG.build`, `leanprof explain` caught `successors.set! i (successors[i]!.push target)` copying inner arrays 121,054 times because `successors` still held element `i` during `push`. Replacing `set!` with `Array.modify` takes the element out first and fixes the copies.
+In `lean-compiler-backend`'s `CFG.build`, `leanprof explain` caught `successors.set! i (successors[i]!.push target)` copying inner arrays 121,054 times because `successors` still held element `i` during `push`. Replacing `set!` with `Array.modify` takes the element out first.
 
-Our first patch updated `successors` and `predecessors` inside the same loop. When we checked it with `leanprof run --allocs`, copies dropped — and total allocations *went up* by 59,514, because the tuple carrying both arrays through the loop stopped hitting Lean's constructor reuse pass. Filling `predecessors` in a second pass eliminated both. In the same codebase, `Parser.peek` returned `Option String` through `StateT` over `Except` (three heap allocations per peek, 910,550 total); marking it `@[inline]` and adding `peekIs` dropped all 910k allocations to zero.
+Our first patch updated `successors` and `predecessors` inside the same loop. When we checked it with `leanprof run --allocs`, copies dropped, and total allocations *went up* by 59,514, because the tuple carrying both arrays through the loop stopped hitting Lean's constructor reuse pass. Filling `predecessors` in a second pass eliminated both. In the same codebase, `Parser.peek` returned `Option String` through `StateT` over `Except` (three heap allocations per peek, 910,550 total); marking it `@[inline]` and adding `peekIs` dropped all 910k allocations to zero.
 
 ### 3. `doc-gen4`: one quadratic SQL join and SQLite's hidden memory mutex
 
-Running `leanprof sample` and `leanprof run` on [doc-gen4](https://github.com/leanprover/doc-gen4) (generating API docs for Lean's `Std`, 50,979 constants, 494 modules) exposed three completely different bottlenecks in one afternoon:
+Running `leanprof sample` and `leanprof run` on [doc-gen4](https://github.com/leanprover/doc-gen4) (generating API docs for Lean's `Std`: 50,979 constants, 494 modules) exposed three separate bottlenecks in one afternoon:
 
-- **Pass 1 (`genCore`)**: 59% of the 68-second run was spent in `computeEquations?` realizing equation lemmas that the HTML renderer later drops if they are too big, and `DocGen4.Process.process` copied module member arrays 29,026 times (69.9 MiB) by reading `res[moduleName]!` before pushing.
+- **Pass 1 (`genCore`)**: 59% of the 68-second run went to `computeEquations?` realizing equation lemmas that the HTML renderer later drops if they are too big, and `DocGen4.Process.process` copied module member arrays 29,026 times (69.9 MiB) by reading `res[moduleName]!` before pushing.
 - **Pass 2 (`fromDb`)**: **66% of CPU time** was a single SQL query (`getContainedNames`) doing a quadratic range self-join per module instead of sorting ranges once in Lean.
 - **SQLite contention**: **12.7% of total CPU time** was 20 parallel rendering tasks stalling inside `sqlite3_mutex_enter` from `sqlite3Malloc` and `sqlite3_free`. Every task had its own database connection, so why were they fighting over a lock? Because SQLite tracks global memory statistics behind a mutex unless compiled with `-DSQLITE_DEFAULT_MEMSTATUS=0`, and `leansqlite` did not pass that flag.
 
-### 4. Lake's own no-op build
+### 4. `verso`: pretty-printing JSON inside a binary-search comparator
+
+[Verso](https://github.com/leanprover/verso) is the documentation tool used for Lean's official manuals. Profiling its user guide build and render turned up three gems:
+
+- **23% of total CPU time** was `Index.addEntry.cmpEntry`, 90% of it inside `Std.Format.pretty`. `Array.binInsert` compared index entries with the same id via `toString e1 < toString e2` — pretty-printing both JSON trees to strings on *every single comparison* of a binary search.
+- At compile time, a **three-line function** (`renderTaggedInMeta`) cost **125.0 M heartbeats** (15% of four modules, all in codegen) because it called SubVerso's monad-polymorphic `renderTagged` with eight instance arguments, forcing the compiler to re-specialize and recompile the entire function for `ReaderT Context MetaM`.
+- Static asset decoding (`Z85.decodeChunk`) returned four bytes as a nested tuple and built a `Substring` per 5-byte chunk: **1.23 million allocations** to decode 1.2 MB of embedded files.
+
+### 5. `lean-regex`: 15 allocations per character and 13.7M indirect closure calls
+
+Profiling [lean-regex](https://github.com/pandaman64/lean-regex) (a verified NFA / Pike VM regex engine) on 4.58 MB of Lean source found **204.9 million allocations (4.58 GiB)** across 13.7M input characters — **15 allocations per character**, with a third of total CPU in malloc/free — because the ε-closure work stack was a `List` instead of a reusable `Array` kept in the search state. `leanprof run --counters` also caught **13,702,767 indirect closure applications** (`lean_apply_3`), 100% of them from a single unspecialized `Strategy` parameter on `Regex.VM.εClosure`.
+
+### 6. `concrete`: 979k string copies and 2.93M failed reuse checks
+
+On [Concrete](https://github.com/lambdaclass/concrete) (our own systems programming language whose compiler is written in Lean 4), compiling a Lox interpreter plus its standard library triggered **979,199 string copies** and **2,933,669 failed constructor reuse checks** inside a single `filterMap` in `elabModule` that scanned every method signature of an imported module for every imported symbol, plus `9.2%` of CPU in `List.reverseAux` from `xs := xs ++ [x]` inside elaborator loops, and per-character `Option Char` heap allocations in `LexerState.advance`.
+
+### 7. `Lake` itself: 19% faster no-op builds on Mathlib projects
 
 Using `leanprof run --core --allocs` (which rewrites symbols in copies of Lean's precompiled `Init`/`Std`/`Lean` libraries with `objcopy`), we profiled a no-op `lake build` on a 3,709-module Mathlib project:
 
 - Lake's build job queue did **3,700 array copies (5.4 MiB)** between monitor drains.
-- `Lake.Package.findModule?` made **758,544 allocations** (22% of all Lake allocations) because calling `self.leanLibs` allocated a fresh array of `ConfigTarget`s on every import lookup.
+- `Lake.Package.findModule?` made **758,544 allocations** (22% of all Lake allocations) because `self.leanLibs` allocated a fresh array of `ConfigTarget`s on every import lookup.
 - Up-to-date modules were `stat`ed 35 times each (131,215 `stat` calls total).
 
 Four small patches (caching the first existence check, scanning `targetDecls` directly, switching the job queue to a list, and using `posix_spawnp`) cut the no-op build by **19%** (1.58 s to 1.29 s median across 20 interleaved runs). All seven candidate patches are in [docs/upstream/lean4/](https://github.com/lambdaclass/leanprof/tree/main/docs/upstream/lean4).
@@ -129,7 +143,7 @@ Lean also tracks **heartbeats**, an internal deterministic counter of elaboratio
 Profiling all 195 modules of Batteries `v4.35.0` took 17 seconds on 18 cores (vs. 13.3 s for a clean `lake build`). Two findings jumped out:
 
 - `decreasing_tactic` (14.4%) and `get_elem_tactic` (9.7%) consumed nearly a quarter of the entire library's heartbeats.
-- `Std.Iterator.IsPlausibleStep` (`Init/Data/Iterators/Basic.lean:375`) was unfolded **24,369 times** across 69 declarations (2.3 s of `isDefEq` work). Most of it happened inside `RBTree` proofs (`Recycling/RBTree/WF.lean`, `Lemmas.lean`) that never mention iterators at all — termination proofs were unifying straight through the iterator library's step relation.
+- `Std.Iterator.IsPlausibleStep` (`Init/Data/Iterators/Basic.lean:375`) was unfolded **24,369 times** across 69 declarations (2.3 s of `isDefEq` work). Most of it happened inside `RBTree` proofs (`Recycling/RBTree/WF.lean`, `Lemmas.lean`) that never mention iterators at all: termination proofs were unifying straight through the iterator library's step relation.
 
 You never spot that from a single-file trace; it only becomes obvious when unfolds are summed per definition across the whole library.
 
@@ -141,16 +155,16 @@ We ran `leanprof elab --heartbeats` across all **8,624 modules** of Mathlib `v4.
 - **532,932 declarations** with cost
 - **2,262,367 exact term/tactic ranges**
 
-To make that actually browsable without downloading a 200 MB HTML file, `leanprof html --site` writes a slim index plus one `.json.gz` chunk per module, decompressed on demand in the browser via `DecompressionStream`. It is live here (press `/` to jump to any of the 8,624 files):
+To make that browsable without downloading a 200 MB HTML file, `leanprof html --site` writes a slim index plus one `.json.gz` chunk per module, decompressed on demand in the browser via `DecompressionStream`. It is live here (press `/` to jump to any of the 8,624 files):
 
 https://lambdaclass.github.io/leanprof/docs/profiles/mathlib-v4.35.0-all/index.html
 
 ![Mathlib v4.35.0 Explorer showing 262 GHB across 8,624 modules](../images/mathlib-explorer.png)
 
-Even before finishing the full run, inspecting the 20 slowest files turned up two immediate patches (neither changes the elaborated terms):
+Inspecting the 20 slowest files turned up two immediate patches (neither changes the elaborated terms):
 
 1. **`AlgebraicGeometry/EllipticCurve/Projective/Formula.lean` (−55.3% heartbeats, 8.2 s → 2.6 s).**
-   Two plain polynomial *definitions* (`negDblY` and `dblX` — not even proofs) cost ~150 M heartbeats each. Turning down the threshold showed `instHPow` being retried **11,309 times** for ~60 powers. Unannotated numeral exponents (`^ 2`, `^ 3`) wait on default instances, and while they sit pending every round retries all of them. Writing `^ (2 : ℕ)` in eight definitions cut the file from 441.0 M to 197.0 M heartbeats.
+   Two plain polynomial *definitions* (`negDblY` and `dblX`, not even proofs) cost ~150 M heartbeats each. Turning down the threshold showed `instHPow` being retried **11,309 times** for ~60 powers. Unannotated numeral exponents (`^ 2`, `^ 3`) wait on default instances, and while they sit pending every round retries all of them. Writing `^ (2 : ℕ)` in eight definitions cut the file from 441.0 M to 197.0 M heartbeats.
 
 2. **`Analysis/Fourier/FourierTransform.lean` (−68.8% heartbeats, 10 s → 3.5 s) and `LpSpace.lean` (−46.3%, 3.6 s → 2.1 s).**
    Eight one-line `rfl` lemmas were burning 37–63 M heartbeats each. The definitions table pointed straight at `MeasureTheory.AEEqFun` (360 M across those 8 lemmas), and repeated work showed `↥(Lp E 1 ?m) =?= ↥(Lp E 1 volume)` running 68 times (131 M). In `(f : Lp (α := V) E 1)`, the measure is a `by volume_tac` auto-parameter that fires only at the end of the signature, so every coercion before that tries to unify a metavariable against `volume` by unfolding the `Lp` quotient. Passing `(volume : Measure V)` explicitly dropped `FourierTransform.lean` from 526.4 M to 164.3 M heartbeats.
@@ -173,7 +187,7 @@ In CI, `leanprof compare base.json new.json` fails if shared copies grow at any 
 
 One Lean-specific detail we added for `leanprof experiment` (and AI agents calling `leanprof mcp`): in Lean, the cheapest fake optimization is deleting a proof obligation, introducing a `sorry`, or adding an axiom. Before `leanprof experiment` even looks at speed, it runs a **proof-preservation audit** that refuses any candidate that changes theorem statements, adds axioms, or drops tests.
 
-For multi-core builds that OOM in CI, `leanprof build-memory` tracks real peak RSS per `lean` process, build critical path, slack, and DAG-aware safe `-j` limits for a given RAM budget. And any JSON report can be viewed locally with `leanprof html`, in VS Code, or by dragging and dropping it into the 100% client-side viewer at https://lambdaclass.github.io/leanprof/viewer/.
+For multi-core builds that OOM in CI, `leanprof build-memory` tracks real peak RSS per `lean` process, build critical path, slack, and DAG-aware safe `-j` limits for a given RAM budget. Any JSON report can be viewed locally with `leanprof html`, in VS Code, or by dragging and dropping it into the 100% client-side viewer at https://lambdaclass.github.io/leanprof/viewer/.
 
 ---
 

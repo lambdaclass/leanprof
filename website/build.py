@@ -464,10 +464,9 @@ def build_viewer(outdir):
 
 
 def build_blog(outdir):
-    src = "docs/drafts/lambdaclass-blog-post.md"
+    src = "docs/blog/leanprof.md"
     out = "blog/index.html"
     text = (ROOT / src).read_text()
-    text = re.sub(r"^\*Draft for the LambdaClass blog\.\*\n+", "", text, flags=re.M)
     title, body = render(text, src, out)
     byline = '<p class="meta">LambdaClass Engineering · December 2026 · <a href="https://github.com/lambdaclass/leanprof/releases/tag/v0.2.1">leanprof v0.2.1</a></p>'
     body = re.sub(r"(</h1>)", r"\1\n" + byline, body, count=1)
