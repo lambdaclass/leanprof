@@ -155,6 +155,23 @@ Every command outputs JSON that you can render into a self-contained HTML report
 
 ---
 
+## How leanprof compares to other Lean 4 tools
+
+Most Lean 4 performance tools focus on a single part of the stack, and we benchmarked `leanprof` directly against them ([full results](https://github.com/lambdaclass/leanprof/blob/main/bench/RESULTS.md), [compile-time head-to-head](https://github.com/lambdaclass/leanprof/blob/main/docs/case-studies/compile-time-vs-lean-source-profiler.md)):
+
+| Tool | What it focuses on | Measured difference with `leanprof` |
+|---|---|---|
+| **[LeanProfiler](https://github.com/lean-dojo/LeanProfiler)** | Manual runtime spans + Perfetto traces | Requires editing project code and pays 4.6 µs per span at first, rising to 88.5 µs as its `Std.Mutex` event array copies. `leanprof` probes cost 5–8 ns on Apple Silicon (23 ns on Linux), work without touching project source (`--auto`), and report shared copies, allocations, and IR causes. |
+| **[lean-source-profiler](https://github.com/Vilin97/lean-source-profiler)** | Exact source-range compile profiling | Sequential whole-project runs took 103–152 s on Batteries vs. 17 s in parallel with `leanprof elab --project`; detailed mode is 1.3–1.9× slower per file and records wall time only (no deterministic `--heartbeats`, cross-file repeated work, or CI diffing). Its compact mode is slightly lighter on files with many tiny `match` expressions (`RBTree/WF.lean`), where `leanprof` keeps `trace.profiler` on to separate kernel/compiler/linter cost. |
+| **[LeanBench](https://github.com/alok/LeanBench)** | In-Lean benchmark suites | Requires benchmark code inside the project. On paired regression tests, `leanprof measure-pair` caught 2% slowdowns 5/5 times with 0/120 false positives, vs. 0/5 and 21/120 false positives for LeanBench at a 5% threshold. `leanprof` also imports/exports LeanBench JSON. |
+| **[lakeprof](https://github.com/Kha/lakeprof)** | Lake build critical paths | `leanprof build-memory` covers critical paths, per-module slack, rebuild impact, `-j` scaling, and Perfetto/DOT exports, and adds per-module peak RSS, DAG-aware safe `-j` limits for a RAM cap, and a Gantt timeline. |
+| **[FlameTC](https://github.com/hargoniX/Flame) & [rust-leanwake](https://github.com/conao3/rust-leanwake)** | Type-class flame graphs / slowest proofs | Built into `leanprof elab` (hierarchical `Meta.synthInstance` flame graphs with backtracking failure ratios, `--two-pass` ranking, chronological timelines, and `--firefox` export). |
+| **[samply](https://github.com/mstange/samply) / `perf` / [radar](https://github.com/leanprover/radar)** | Native CPU sampling / CI tracking | `leanprof sample` wraps `samply`, demangles Lean names back to `file:line`, reconstructs deep-recursion stacks that Linux `perf` truncates (1.2 pp error vs. samply's 14.8 pp), and exports `radar`-compatible JSONL (`export-radar`). |
+
+The biggest gap across the rest of the ecosystem is runtime memory behavior specific to Lean's reference-counting compiler: counting non-exclusive array/string copies, tracking failed constructor reuse, reading `.lake/build/ir/` to explain which binding took the extra reference, and walking live heap graphs (`run --retained`). None of the other tools inspect that layer.
+
+---
+
 ## What leanprof still gets wrong or cannot see
 
 A few real limitations to keep in mind before trying it:
