@@ -38,7 +38,13 @@ function fBytes(b) {
   if (a < 1073741824) return sig(b / 1048576) + " MiB";
   return sig(b / 1073741824) + " GiB";
 }
-const fHB = (x) => (Math.abs(x) >= 1e6 ? sig(x / 1e6) + " MHB" : sig(x / 1e3) + " kHB");
+function fHB(x) {
+  const a = Math.abs(x);
+  if (a >= 1e9) return sig(x / 1e9) + " GHB";
+  if (a >= 1e6) return sig(x / 1e6) + " MHB";
+  if (a >= 1e3) return sig(x / 1e3) + " kHB";
+  return Math.round(x) + " HB";
+}
 const fPct = (x) => (isFinite(x) ? sig(x) + "%" : "–");
 function change(b, n, f) {
   const d = n - b;
@@ -77,6 +83,26 @@ const sampled = !!run && run.kind === "sample";
 const hbUnit = (rep) => !!rep && rep.data.unit === "heartbeats";
 const fAmt = (rep) => (hbUnit(rep) ? fHB : fNs);
 const sources = D.sources || {};
+// Normalize v3 elab payloads and prebuilt chunks (`*_ns` fields) to v4 field names.
+function normElabItem(o) {
+  if (!o || typeof o !== "object") return o;
+  if (o.total == null && typeof o.total_ns === "number") o.total = o.total_ns;
+  if (o.elab == null && typeof o.elab_ns === "number") o.elab = o.elab_ns;
+  if (o.kernel == null && typeof o.kernel_ns === "number") o.kernel = o.kernel_ns;
+  if (o.compile == null && typeof o.compile_ns === "number") o.compile = o.compile_ns;
+  if (o.lint == null && typeof o.lint_ns === "number") o.lint = o.lint_ns;
+  return o;
+}
+function normElabData(d) {
+  if (!d) return;
+  for (const x of arr(d, "files")) normElabItem(x);
+  for (const s of arr(d, "scopes")) normElabItem(s);
+}
+if (elab) normElabData(elab.data);
+if (elabB) normElabData(elabB.data);
+const elabTotal = (d) => arr(d, "files").length
+  ? sum(arr(d, "files"), (x) => num(x, "total"))
+  : sum(arr(d, "scopes"), (s) => num(s, "total"));
 
 // ---------- hints, as the editor shows them ----------
 const hints = new Map(); // "file:line" -> [{label, tip, cls}]
@@ -181,6 +207,8 @@ function loadChunk(file) {
     }
     return JSON.parse(new TextDecoder().decode(u8));
   }).then((chunk) => {
+    if (chunk.info) normElabItem(chunk.info);
+    for (const s of arr(chunk, "scopes")) normElabItem(s);
     loadedChunks.set(file, chunk);
     pendingChunks.delete(file);
     if (chunk.sources && typeof chunk.sources === "object") {
@@ -333,7 +361,7 @@ function mergeInto(a, b) {
   for (const c of b.c) { const e = a.c.find((x) => x.n === c.n); if (e) mergeInto(e, c); else a.c.push(c); }
 }
 function foldRecursion(n) {
-  const out = { n: n.n, v: n.v, p: n.p, k: n.k, fv: n.fv, calls: n.calls, fails: n.fails, c: [] };
+  const out = { n: n.n, v: n.v, p: n.p, k: n.k, fv: n.fv, calls: n.calls, fails: n.fails, _hue: n._hue, _dir: n._dir, _file: n._file, c: [] };
   const add = (c) => {
     if (c.n === n.n) { (c.c || []).forEach(add); return; }
     const m = foldRecursion(c), e = out.c.find((x) => x.n === m.n);
@@ -368,7 +396,7 @@ function flame(orig, o) {
       h("div", null, "self " + fmt(n.self)), ...extra];
   }
   function draw() {
-    const W = area.clientWidth || 800, ROW = 18;
+    const W = area.clientWidth || 800, ROW = 22;
     const nodes = [];
     const anc = [];
     for (let a = zoom.parent; a; a = a.parent) anc.unshift(a);
@@ -395,12 +423,12 @@ function flame(orig, o) {
       const e = h("div", { class: "f " + cls + (m ? " match" : query ? " dim" : "") });
       const bg = o.color ? o.color(n) : colorOf(n);
       e.style.cssText = "left:" + x + "%;width:" + w + "%;top:" + row * ROW + "px;background:" + bg + (isDark() ? ";color:#eef0f3" : "");
-      if (w * W / 100 > 28) e.textContent = n.n;
+      if (w * W / 100 > 32) e.textContent = n.n;
       e._n = n;
       frag.append(e);
     }
     area.replaceChildren(frag);
-    area.style.height = (maxRow + 1) * ROW + 4 + "px";
+    area.style.height = (maxRow + 1) * ROW + 6 + "px";
     found.textContent = query ? "matched " + fPct(zoom.v > 0 ? matched / zoom.v * 100 : 0) + " of the view (" + fmt(matched) + ")" : "";
     const path = [];
     for (let a = zoom; a; a = a.parent) path.unshift(a);
@@ -410,7 +438,10 @@ function flame(orig, o) {
     const n = e.target._n;
     if (!n) return;
     zoom = n === zoom && n.parent ? n.parent : n;
-    info.replaceChildren(h("b", null, n.n), "  ", fmt(n.v), " total, ", fmt(n.self), " self", n.p ? "  " : "", n.p ? posLink(n.p) : "");
+    const openLink = o.openLink ? o.openLink(n) : null;
+    info.replaceChildren(h("b", null, n.n), "  ", fmt(n.v), " total, ", fmt(n.self), " self",
+      n.p ? "  " : "", n.p ? posLink(n.p) : "",
+      openLink ? "  ·  " : "", openLink || "");
     draw();
   });
   area.addEventListener("mousemove", (e) => {
@@ -430,7 +461,7 @@ function flame(orig, o) {
     : h("div", { class: "legend" }, [...used].map((k) => h("span", null, h("i", { style: "background:" + colorOf({ n: "", k }) }), KINDS[k][2])));
   const fold = h("input", { type: "checkbox", checked: true, onchange: () => { root = fold.checked ? folded : prep(orig, null); zoom = root; draw(); } });
   const el = h("div", null, h("div", { class: "bar" }, input, found, h("span", { class: "grow" }),
-    h("label", { class: "note", style: "margin:0", title: "fold f calling f into one frame" }, fold, " fold recursion"),
+    o.hideFold ? null : h("label", { class: "note", style: "margin:0", title: "fold f calling f into one frame" }, fold, " fold recursion"),
     h("button", { onclick: () => { zoom = root; draw(); } }, "reset zoom")), crumbs, area, info, legend);
   el._draw = draw;
   flames.push(el);
@@ -583,12 +614,35 @@ function runTiles() {
 }
 function elabTiles() {
   const d = elab.data, f = fAmt(elab), out = [];
-  const tot = (x) => sum(arr(x, "scopes"), (s) => num(s, "total"));
-  out.push(tile(hbUnit(elab) ? "compile heartbeats" : "compile time", f(tot(d)), hbUnit(elab) ? "exact, nearly the same on every run" : "wall time, noisy", elabB ? { base: tot(elabB.data), cur: tot(d) } : null, f));
-  out.push(tile("lines with cost", fN(arr(d, "scopes").length), new Set(arr(d, "scopes").map((s) => isPos(s.pos) ? splitPos(s.pos)[0] : s.pos)).size + " files"));
-  if (arr(d, "repeated").length) out.push(tile("repeated work", fN(arr(d, "repeated").length), "operations done more than once"));
-  const top = arr(d, "scopes").slice().sort((a, b) => num(b, "total") - num(a, "total"))[0];
-  if (top) out.push(tile("costliest line", top.name || top.pos, f(num(top, "total")) + " · " + top.pos));
+  const files = arr(d, "files");
+  const total = elabTotal(d);
+  out.push(tile(hbUnit(elab) ? "compile heartbeats" : "compile time", f(total),
+    hbUnit(elab) ? "exact · deterministic across runs" : "wall time · noisy",
+    elabB ? { base: elabTotal(elabB.data), cur: total } : null, f));
+  if (files.length > 1) {
+    const declCount = sum(files, (x) => (x.decl_count != null ? num(x, "decl_count") : 0)) || arr(d, "scopes").length;
+    out.push(tile("modules", fN(files.length), fN(declCount) + " declarations with cost"));
+    const rangesCount = num(d, "ranges_total_site") || num(elab, "ranges_total") || arr(d, "ranges").length;
+    if (rangesCount > 0) {
+      out.push(tile("exact ranges", fN(rangesCount), site ? "term & tactic spans · on demand" : "term & tactic spans"));
+    } else if (arr(d, "repeated").length) {
+      out.push(tile("repeated work", fN(num(elab, "repeated_total") || arr(d, "repeated").length), "operations done more than once"));
+    }
+    const topFile = files.slice().sort((a, b) => num(b, "total") - num(a, "total"))[0];
+    if (topFile) {
+      const shortFile = topFile.file.split("/").pop();
+      const tEl = tile("costliest module", shortFile, f(num(topFile, "total")) + " · " + topFile.file);
+      tEl.classList.add("tile-link");
+      tEl.title = "Open " + topFile.file;
+      tEl.addEventListener("click", () => { if (PV) { selectTab("project~f=" + encodeURIComponent(topFile.file)); } });
+      out.push(tEl);
+    }
+  } else {
+    out.push(tile("lines with cost", fN(arr(d, "scopes").length), new Set(arr(d, "scopes").map((s) => isPos(s.pos) ? splitPos(s.pos)[0] : s.pos)).size + " files"));
+    if (arr(d, "repeated").length) out.push(tile("repeated work", fN(arr(d, "repeated").length), "operations done more than once"));
+    const top = arr(d, "scopes").slice().sort((a, b) => num(b, "total") - num(a, "total"))[0];
+    if (top) out.push(tile("costliest line", top.name || top.pos, f(num(top, "total")) + " · " + top.pos));
+  }
   return out;
 }
 function measTiles() {
@@ -782,9 +836,10 @@ if (run) {
 }
 
 if (elab) {
-  const d = elab.data, f = fAmt(elab), all = sum(arr(d, "scopes"), (s) => num(s, "total"));
+  const d = elab.data, f = fAmt(elab), all = elabTotal(d);
   addTab("compile", "Compile time", arr(d, "scopes").length, () => panel(null,
-    "Compile cost per line: elaboration, kernel, compiler and linters" + (hbUnit(elab) ? ", in heartbeats (exact)." : ", in wall time (noisy; --heartbeats is exact)."),
+    "Compile cost per line: elaboration, kernel, compiler and linters" + (hbUnit(elab) ? ", in heartbeats (exact)." : ", in wall time (noisy; --heartbeats is exact).") +
+      (site ? " Showing the " + fN(arr(d, "scopes").length) + " costliest declarations across all " + fN(arr(d, "files").length) + " modules; use the Project tab to inspect any module in full." : ""),
     table(arr(d, "scopes"), [col("declaration", "name", (v) => h("span", { class: "mono" }, v), { wrap: true }), pcol("where", "pos"), ncol("total", "total", f, { bar: true }),
       { t: "%", v: (r) => (all ? num(r, "total") / all * 100 : 0), f: fPct, num: true }, ncol("elaboration", "elab", f), ncol("kernel", "kernel", f), ncol("compiler", "compile", f), ncol("linters", "lint", f),
       { t: "costliest operation", v: (r) => (arr(r, "top")[0] ? arr(r, "top")[0].op : ""), f: (v, r) => (v ? h("span", { class: "mono", title: arr(r, "top").map((o) => f(num(o, "amount")) + "  " + o.op).join("\n") }, f(num(arr(r, "top")[0], "amount")) + "  " + v) : ""), wrap: true }],
@@ -924,9 +979,29 @@ const PV = elab ? (function () {
     cur.ranges.set(file, indexFileRanges(ss, arr(chunk, "ranges")));
   });
   const fileList = [...cur.files.values()];
+  const sortedFiles = fileList.slice().sort((a, b) => num(b, "total") - num(a, "total"));
   // the folders: every prefix of a file's path
   const folderOf = (file) => { const i = file.lastIndexOf("/"); return i < 0 ? "" : file.slice(0, i); };
   function under(idx, folder) { return [...idx.files.values()].filter((x) => folder === "" || x.file.startsWith(folder + "/")); }
+  // Auto-unwrap a single-child top folder chain (e.g. Mathlib/) on initial landing so users immediately see sub-areas.
+  const autoRoot = (function () {
+    let dir = "";
+    while (fileList.length > 1) {
+      const fs = under(cur, dir);
+      if (!fs.length) break;
+      const kids = new Set();
+      let direct = false;
+      for (const x of fs) {
+        const rest = dir ? x.file.slice(dir.length + 1) : x.file;
+        const i = rest.indexOf("/");
+        if (i < 0) { direct = true; break; }
+        kids.add((dir ? dir + "/" : "") + rest.slice(0, i));
+      }
+      if (direct || kids.size !== 1) break;
+      dir = [...kids][0];
+    }
+    return dir;
+  })();
   function agg(xs) {
     const o = { total: 0, files: xs.length, decls: 0, errors: 0 };
     for (const [, k] of PARTS) o[k] = 0;
@@ -983,7 +1058,7 @@ const PV = elab ? (function () {
   const link = (label, s, cls) => h("a", { href: "#project" + enc(s), class: cls || null, onclick: (e) => { e.preventDefault(); go(s); } }, label);
   function crumbs() {
     const out = [link(D.project, {})];
-    const file = state.f, folder = state.f ? folderOf(state.f) : state.p || "";
+    const file = state.f, folder = state.f ? folderOf(state.f) : (state.p != null ? state.p : autoRoot);
     let acc = "";
     for (const part of folder ? folder.split("/") : []) { acc = acc ? acc + "/" + part : part; out.push(" / ", link(part, { p: acc })); }
     if (file) out.push(" / ", link(file.split("/").pop(), { f: file }));
@@ -991,13 +1066,89 @@ const PV = elab ? (function () {
     if (state.r) out.push(" / ", h("span", { class: "mono" }, rangeCols(state.r)));
     return h("div", { class: "crumbs pv-crumbs" }, out);
   }
+  function makeJumpBox() {
+    if (sortedFiles.length <= 5) return null;
+    const box = h("div", { class: "pv-jump" });
+    const input = h("input", { type: "search", class: "pv-jump-input", placeholder: "Jump to any of " + fN(sortedFiles.length) + " modules…  (press /)", "aria-label": "Jump to module" });
+    const list = h("div", { class: "pv-jump-list" });
+    let matches = [], active = 0;
+    function hide() { list.style.display = "none"; matches = []; active = 0; }
+    function pick(x) { hide(); input.value = ""; go({ f: x.file }); }
+    function renderList() {
+      const raw = input.value.trim().toLowerCase();
+      if (!raw) { hide(); return; }
+      const toks = raw.split(/\s+/).filter(Boolean);
+      matches = [];
+      for (const x of sortedFiles) {
+        const hay = (x.file + " " + (x.module || "")).toLowerCase();
+        if (toks.every((t) => hay.includes(t))) {
+          matches.push(x);
+          if (matches.length >= 12) break;
+        }
+      }
+      active = 0;
+      if (!matches.length) {
+        list.replaceChildren(h("div", { class: "pv-jump-empty" }, "No modules matching \"" + input.value.trim() + "\""));
+      } else {
+        list.replaceChildren(...matches.map((x, i) => {
+          const item = h("button", {
+            type: "button",
+            class: "pv-jump-item" + (i === active ? " on" : ""),
+            onmousedown: (e) => { e.preventDefault(); pick(x); },
+            onmouseenter: () => { active = i; for (let j = 0; j < list.children.length; j++) list.children[j].classList.toggle("on", j === active); }
+          },
+            h("span", { class: "pv-jump-path mono" }, x.file),
+            h("span", { class: "pv-jump-meta" },
+              num(x, "errors") ? h("span", { class: "tag bad" }, "err") : null,
+              h("span", { class: "pv-jump-cost" }, f(num(x, "total")))));
+          return item;
+        }));
+      }
+      list.style.display = "block";
+    }
+    input.addEventListener("input", renderList);
+    input.addEventListener("focus", () => { if (input.value.trim()) renderList(); });
+    input.addEventListener("blur", () => setTimeout(hide, 150));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { hide(); input.blur(); return; }
+      if (!matches.length) return;
+      if (e.key === "ArrowDown") { e.preventDefault(); active = (active + 1) % matches.length; }
+      else if (e.key === "ArrowUp") { e.preventDefault(); active = (active - 1 + matches.length) % matches.length; }
+      else if (e.key === "Enter") { e.preventDefault(); pick(matches[active]); return; }
+      else return;
+      for (let j = 0; j < list.children.length; j++) list.children[j].classList.toggle("on", j === active);
+    });
+    box.append(input, list);
+    box._input = input;
+    return box;
+  }
+  const jumpBox = makeJumpBox();
+  addEventListener("keydown", (e) => {
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && jumpBox && jumpBox.isConnected) {
+      const t = document.activeElement && document.activeElement.tagName;
+      if (t !== "INPUT" && t !== "TEXTAREA" && t !== "SELECT") { e.preventDefault(); jumpBox._input.focus(); }
+    }
+  });
+  function navBar() {
+    return h("div", { class: "pv-nav" }, crumbs(), jumpBox || "");
+  }
   const shortName = (s) => { const n = (s.name || s.pos || "").replace(/\s+/g, " "); return n.length > 60 ? n.slice(0, 60) + "…" : n; };
   const findDecl = (file, pos) => (cur.decls.get(file) || []).find((s) => s.pos === pos);
   // ---------- pieces shared by the levels ----------
-  function levelTiles(o, b) {
-    const t = [tile(exact ? "compile heartbeats" : "compile time", f(o.total), exact ? "exact" : "noisy; --heartbeats is exact", b ? { base: b.total, cur: o.total } : null, f)];
-    for (const [n, k] of PARTS) t.push(tile(n, f(num(o, k)), o.total > 0 ? fPct(num(o, k) / o.total * 100) : "", b ? { base: num(b, k), cur: num(o, k) } : null, f));
-    return h("div", { class: "tiles pv-tiles" }, t);
+  function levelTiles(o, b, omitTotal) {
+    const t = [];
+    if (!omitTotal || b) {
+      t.push(tile(exact ? "compile heartbeats" : "compile time", f(o.total), exact ? "exact" : "noisy; --heartbeats is exact", b ? { base: b.total, cur: o.total } : null, f));
+    }
+    PARTS.forEach(([n, k], i) => {
+      const el = tile(n, f(num(o, k)), o.total > 0 ? fPct(num(o, k) / o.total * 100) : "", b ? { base: num(b, k), cur: num(o, k) } : null, f);
+      el.classList.add("tile-p" + i);
+      t.push(el);
+    });
+    const tot = o.total || 1;
+    const strip = h("div", { class: "pv-phase-strip", title: PARTS.map(([n, k]) => n + " " + f(num(o, k)) + " (" + fPct(num(o, k) / tot * 100) + ")").join(" · ") },
+      PARTS.map(([, k], i) => h("i", { class: "p" + i, style: "width:" + (num(o, k) / tot * 100).toFixed(2) + "%" })));
+    return h("div", { class: "pv-summary" }, h("div", { class: "tiles pv-tiles" }, t), strip);
   }
   function partsBar(o) {
     const tot = num(o, "total") || 1;
@@ -1044,7 +1195,52 @@ const PV = elab ? (function () {
     return [...m.values()].map((r) => (field === "repeated" ? Object.assign(r, { files: r._files, all_total: undefined }) : r));
   }
   // ---------- the levels ----------
-  function folderView(folder) {
+  // Build a multi-level folder tree (up to 3 levels deep) with per-area color hues so the flame graph is readable and vibrant.
+  const PALETTE_HUES = [212, 162, 28, 272, 345, 192, 118, 44, 244, 10, 176, 308];
+  function hueFor(name) { return PALETTE_HUES[hashStr(name) % PALETTE_HUES.length]; }
+  function buildFolderNodes(curFolder, fs, depth, inheritedHue) {
+    const kids = new Map(), direct = [];
+    for (const x of fs) {
+      const rest = curFolder ? x.file.slice(curFolder.length + 1) : x.file;
+      const i = rest.indexOf("/");
+      if (i < 0) direct.push(x);
+      else {
+        const sub = (curFolder ? curFolder + "/" : "") + rest.slice(0, i);
+        if (!kids.has(sub)) kids.set(sub, []);
+        kids.get(sub).push(x);
+      }
+    }
+    const out = [];
+    for (const [sub, subFiles] of kids) {
+      const tot = sum(subFiles, (x) => num(x, "total"));
+      if (tot <= 0) continue;
+      const nm = sub.split("/").pop() + "/";
+      const h0 = inheritedHue != null ? inheritedHue : hueFor(nm);
+      const children = depth < 3
+        ? buildFolderNodes(sub, subFiles, depth + 1, h0)
+        : subFiles.filter((x) => num(x, "total") > 0).map((x) => ({ n: x.file.split("/").pop(), v: num(x, "total"), k: "file", _hue: h0, _file: x.file })).sort((a, b) => b.v - a.v).slice(0, 60);
+      out.push({ n: nm, v: tot, k: "file", _hue: h0, _dir: sub, c: children });
+    }
+    for (const x of direct) {
+      const tot = num(x, "total");
+      if (tot <= 0) continue;
+      const nm = x.file.split("/").pop();
+      const h0 = inheritedHue != null ? inheritedHue : hueFor(nm);
+      const declKids = depth < 2 ? (cur.decls.get(x.file) || []).map((s) => ({ n: shortName(s), v: num(s, "total"), p: s.pos, k: "elab", _hue: h0 })).sort((a, b) => b.v - a.v).slice(0, 40) : [];
+      out.push({ n: nm, v: tot, k: "file", _hue: h0, _file: x.file, c: declKids });
+    }
+    out.sort((a, b) => b.v - a.v);
+    return out;
+  }
+  function folderFlameColor(n) {
+    const dark = isDark();
+    if (n._hue == null) return dark ? "#2a303c" : "#d8dee9";
+    const j = hashStr(n.n);
+    const dh = (j % 15) - 7;
+    const dl = (j >> 4) % 9;
+    return "hsl(" + ((n._hue + dh + 360) % 360) + "," + (dark ? 44 : 58) + "%," + (dark ? 30 + dl : 74 + dl) + "%)";
+  }
+  function folderView(folder, isLanding) {
     const files = under(cur, folder), o = agg(files);
     const bFiles = base ? under(base, folder) : null, b = bFiles ? agg(bFiles) : null;
     // children: subfolders and files directly inside
@@ -1062,34 +1258,41 @@ const PV = elab ? (function () {
     }
     const all = o.total;
     const childTable = table(withBase(rows, bRows, (r) => r.key, (r) => num(r, "total")), [
-      { t: rows.some((r) => r._dir) ? "folder or module" : "module", v: (r) => r.name, f: (v, r) => (r._gone ? h("span", { class: "mono muted" }, v) : link(h("span", { class: "mono" }, v), r._dir ? { p: r._dir } : { f: r.file })), wrap: true },
+      { t: rows.some((r) => r._dir) ? "folder or module" : "module", v: (r) => r.name, f: (v, r) => (r._gone ? h("span", { class: "mono muted" }, v) : link(h("span", { class: "mono" + (r._dir ? " pv-dir" : "") }, v), r._dir ? { p: r._dir } : { f: r.file })), wrap: true },
       { t: "total", v: (r) => amtOf(r, "total"), f: (v) => f(v), num: true, bar: true }, ...baseCols("total"), pctOf(all),
       { t: "parts", v: (r) => amtOf(r, "elab"), f: (_v, r) => partsBar(r) },
       { t: "modules", v: (r) => (r._dir ? num(r, "files") : 1), f: fN, num: true },
       { t: "wall", v: (r) => num(r, "wall_ns"), f: (v, r) => (r._dir || !v ? "" : fNs(v)), num: true, tip: "the module's own elaboration process, imports included (noisy)" },
-      { t: "errors", v: (r) => num(r, "errors"), f: (v, r) => (v ? h("span", { class: "tag bad", title: r.first_error || "" }, r._dir ? v + " files" : "error") : ""), num: true }],
+      { t: "errors", v: (r) => num(r, "errors"), f: (v, r) => (v ? h("span", { class: "tag bad", title: r.first_error || "" }, r._dir ? (v === 1 ? "1 file" : v + " files") : "error") : ""), num: true }],
     { what: "folders and modules", rowClass: rowCls("total"), sort: 1 });
     const decls = files.flatMap((x) => cur.decls.get(x.file) || []);
     const bDecls = base ? bFiles.flatMap((x) => base.decls.get(x.file) || []) : null;
     // repeated work and definitions: the whole project's lists, or a folder's sum of its files'
-    const top = folder === "";
-    const reps = top ? arr(cur.d, "repeated") : sumLists(files, opKey, "repeated", "total");
+    const isWholeProject = files.length === fileList.length;
+    const reps = isWholeProject ? arr(cur.d, "repeated") : sumLists(files, opKey, "repeated", "total");
     // a base made before modules listed their own repeated work and definitions is not compared here
     const bHas = (k) => base && bFiles.some((x) => Array.isArray(x[k]));
-    const bReps = base ? (top ? arr(base.d, "repeated") : bHas("repeated") ? sumLists(bFiles, opKey, "repeated", "total") : null) : null;
-    const consts = top ? arr(cur.d, "constants").filter((c) => num(c, "amount") > 0) : sumLists(files, constKey, "unfolded", "amount");
-    const bConsts = base ? (top ? arr(base.d, "constants").filter((c) => num(c, "amount") > 0) : bHas("unfolded") ? sumLists(bFiles, constKey, "unfolded", "amount") : null) : null;
-    const tree = { n: folder || D.project, v: all, k: "file", c: rows.filter((r) => num(r, "total") > 0).map((r) => r._dir
-      ? { n: r.name, v: num(r, "total"), k: "file", c: under(cur, r._dir).map((x) => ({ n: x.file.split("/").pop(), v: num(x, "total"), k: "file" })).sort((a, b) => b.v - a.v) }
-      : { n: r.name, v: num(r, "total"), k: "file", c: (cur.decls.get(r.file) || []).map((s) => ({ n: shortName(s), v: num(s, "total"), p: s.pos, k: "elab" })).sort((a, b) => b.v - a.v) }).sort((a, b) => b.v - a.v) };
+    const bReps = base ? (isWholeProject ? arr(base.d, "repeated") : bHas("repeated") ? sumLists(bFiles, opKey, "repeated", "total") : null) : null;
+    const consts = isWholeProject ? arr(cur.d, "constants").filter((c) => num(c, "amount") > 0) : sumLists(files, constKey, "unfolded", "amount");
+    const bConsts = base ? (isWholeProject ? arr(base.d, "constants").filter((c) => num(c, "amount") > 0) : bHas("unfolded") ? sumLists(bFiles, constKey, "unfolded", "amount") : null) : null;
+    const tree = { n: folder ? folder + "/" : D.project, v: all, k: "file", c: buildFolderNodes(folder, files, 0, null) };
+    const topLegend = tree.c.slice(0, 8).map((c) => [folderFlameColor(c), c.n]);
     const declTotal = sum(files, (x) => (x.decl_count != null ? num(x, "decl_count") : (cur.decls.get(x.file) || []).length));
-    return [levelTiles(o, b),
-      panel(top ? "Folders and modules" : "In " + folder + "/", fN(files.length) + " modules, " + fN(declTotal) + " declarations with cost. Click a folder or module to go down a level." + (site ? " Module details load on demand." : "") + (base ? " Compared with " + elabB.path + ": modules by name." : ""), legend, childTable),
-      tree.c.length ? panel("Where it went", "Each box's width is its share; click to zoom.", flame(tree, { fmt: f })) : null,
-      panel("Costliest declarations", null, declTable(decls, bDecls, all)),
-      reps.length || (bReps && bReps.length) ? panel("Repeated work", top ? "The same operation (up to metavariable numbers) done more than once, across the project: candidates for a cached instance, a lemma or `termination_by`/`decreasing_by`." + cut("repeated", "repeated operations")
+    const heading = isLanding || folder === "" ? ("Folders and modules" + (folder ? " in " + folder + "/" : "")) : ("In " + folder + "/");
+    return [levelTiles(o, b, isWholeProject && fileList.length > 1),
+      panel(heading, fN(files.length) + " modules, " + fN(declTotal) + " declarations with cost. Click a folder or module to drill down." + (site ? " Module details load on demand." : "") + (base ? " Compared with " + elabB.path + ": modules by name." : ""), legend, childTable),
+      tree.c.length ? panel("Where it went", "Proportional icicle chart across subfolders and modules. Click a bar to zoom, or jump directly into that folder/module.",
+        flame(tree, {
+          fmt: f,
+          color: folderFlameColor,
+          legend: topLegend,
+          hideFold: true,
+          openLink: (n) => n._dir ? link("open " + n.n + " →", { p: n._dir }) : n._file ? link("open " + n.n + " →", { f: n._file }) : null
+        })) : null,
+      panel("Costliest declarations", site && isWholeProject ? "Top " + fN(decls.length) + " costliest declarations across all " + fN(files.length) + " modules. Open any module above to inspect all of its declarations and exact ranges." : null, declTable(decls, bDecls, all)),
+      reps.length || (bReps && bReps.length) ? panel("Repeated work", isWholeProject ? "The same operation (up to metavariable numbers) done more than once, across the project: candidates for a cached instance, a lemma or `termination_by`/`decreasing_by`." + cut("repeated", "repeated operations")
         : "The repeated operations of the project done in these modules (each module lists its 10 costliest), with what they cost here.", repTable(reps, bReps, false)) : null,
-      consts.length || (bConsts && bConsts.length) ? panel("Definitions behind the work", DEFS_NOTE + (top ? cut("constants", "definitions") : " Summed from each module's 10 costliest; sites are declarations."), constTable(consts, bConsts, top ? "sites" : "declarations")) : null];
+      consts.length || (bConsts && bConsts.length) ? panel("Definitions behind the work", DEFS_NOTE + (isWholeProject ? cut("constants", "definitions") : " Summed from each module's 10 costliest; sites are declarations."), constTable(consts, bConsts, isWholeProject ? "sites" : "declarations")) : null];
   }
   function fileView(file) {
     const x = cur.files.get(file);
@@ -1188,17 +1391,19 @@ const PV = elab ? (function () {
   function draw() {
     if (state.f && hasChunk(state.f) && !loadedChunks.has(state.f)) {
       const want = state.f;
-      root.replaceChildren(crumbs(), panel("Loading " + want + "…", "Fetching module profile chunk."));
+      root.replaceChildren(navBar(), panel("Loading " + want + "…", "Fetching compressed module chunk on demand."));
       loadChunk(want).then(() => { if (state.f === want) draw(); }).catch((e) => {
         if (state.f === want) {
-          root.replaceChildren(crumbs(), panel("Could not load " + want,
+          root.replaceChildren(navBar(), panel("Could not load " + want,
             "Failed to fetch module chunk (" + e.message + "). Chunked sites need HTTP (run `python3 -m http.server` in the site directory, or host on GitHub Pages)."));
         }
       });
       return;
     }
-    const v = state.r ? rangeView(state.f, state.d, state.r) : state.d ? declView(state.f, state.d) : state.f ? fileView(state.f) : folderView(state.p || "");
-    root.replaceChildren(crumbs(), ...v.filter(Boolean));
+    const isLanding = !state.r && !state.d && !state.f && state.p == null;
+    const targetFolder = state.p != null ? state.p : autoRoot;
+    const v = state.r ? rangeView(state.f, state.d, state.r) : state.d ? declView(state.f, state.d) : state.f ? fileView(state.f) : folderView(targetFolder, isLanding);
+    root.replaceChildren(navBar(), ...v.filter(Boolean));
     flames.forEach((x) => x.isConnected && x._draw());
   }
   return {
@@ -1382,18 +1587,29 @@ function getTheme() {
   if (q) return q[1];
   try { return localStorage.getItem("leanprof-theme") || "auto"; } catch (e) { return "auto"; }
 }
+const THEME_LBL = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" };
 function setTheme(t) {
   if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
-  themeBtn.textContent = "theme: " + t;
+  themeBtn.textContent = THEME_LBL[t] || ("theme: " + t);
   try { localStorage.setItem("leanprof-theme", t); } catch (e) { /* storage unavailable */ }
   flames.forEach((f) => f.isConnected && f._draw());
 }
 themeBtn.addEventListener("click", () => setTheme({ auto: "light", light: "dark", dark: "auto" }[getTheme()]));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => flames.forEach((f) => f.isConnected && f._draw()));
 
-const kindsText = D.reports.map((r) => (r.role === "base" ? "base " : r.role === "new" ? "new " : "") + r.kind + " " + r.path).join(" · ");
-const head = h("header", { class: "top" }, h("div", { class: "grow" }, h("h1", null, D.title), h("div", { class: "sub" }, kindsText)), themeBtn);
-const tiles = h("div", { class: "tiles" }, run ? runTiles() : [], elab ? elabTiles() : [], meas ? measTiles() : []);
+const hostedProfile = /\/docs\/profiles\//.test(location.pathname || "");
+const backLink = hostedProfile ? h("a", { class: "back-link", href: "../../../" }, "← leanprof") : null;
+const kindsText = site && elab && D.reports.length === 1
+  ? (hbUnit(elab) ? "Exact deterministic heartbeats" : "Wall time") + " · " + fN(arr(elab.data, "files").length) + " modules · on-demand gzipped chunks"
+  : D.reports.map((r) => (r.role === "base" ? "base " : r.role === "new" ? "new " : "") + r.kind + " " + r.path).join(" · ");
+const head = h("header", { class: "top" },
+  h("div", { class: "top-inner" },
+    h("div", { class: "grow" },
+      backLink ? h("div", { class: "top-brand" }, backLink, h("span", { class: "sep" }, "/"), h("span", { class: "mono muted" }, D.project)) : null,
+      h("h1", null, D.title),
+      h("div", { class: "sub" }, kindsText)),
+    h("div", { class: "top-actions" }, themeBtn)));
+const tiles = h("div", { class: "tiles top-tiles" }, run ? runTiles() : [], elab ? elabTiles() : [], meas ? measTiles() : []);
 const verdict = pairs.length ? h("div", { class: "verdict " + (totalRegressions ? "bad" : "good") },
   totalRegressions ? totalRegressions + " regression" + (totalRegressions === 1 ? "" : "s") + " against the base (see Comparison)" : "No regressions against the base") : null;
 const nav = h("nav", { class: "tabs" });
