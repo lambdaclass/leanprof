@@ -2,7 +2,7 @@
   "name": "leanprof",
   "displayName": "leanprof",
   "description": "Profile Lean 4 programs and compile times with leanprof from VS Code: run, sample, compile cost of a file, the HTML report and a live view",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "lambdaclass",
   "license": "MIT",
   "repository": {

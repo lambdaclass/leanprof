@@ -6,6 +6,17 @@ versioning](https://semver.org); a release is a `vX.Y.Z` tag (see
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+### HTML Report, Mathlib Explorer & Website
+
+- Upgraded `leanprof html` report UI (`LeanprofHtml/report.js`, `report.css`):
+  - `GHB` formatting for billion-heartbeat projects and accurate project-level KPI tiles on chunked `--site` reports (fixing the mismatch between truncated top-1500 `scopes` and full `files` totals).
+  - Auto-unwrapping of single-child root folders (e.g. `Mathlib/` opens directly onto `Analysis/`, `Algebra/`, `RingTheory/`, `CategoryTheory/`, …).
+  - Global jump-to-module search (`/` shortcut) with instant autocomplete across all 8,624 modules.
+  - Multi-level color-coded icicle chart ("Where it went") with direct jump links, modern light/dark devtool styling, and backward compatibility with v3 (`*_ns`) chunked profile sites.
+- Redesigned the documentation website (`https://lambdaclass.github.io/leanprof/`) with modern typography, interactive bottleneck chooser, head-to-head benchmark bars, and zero-install client-side JSON report `/viewer/`.
+
 ### Fixes from profiling a large project (Lean 4.34.1, 335 files, one dependency)
 
 - The v0.1.0 release binary, which `scripts/install.sh` fetches by default,
