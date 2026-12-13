@@ -30,9 +30,25 @@
     <nav aria-label="Site">
       {{nav}}
       <a href="https://github.com/lambdaclass/leanprof">GitHub</a>
+      <button type="button" class="theme-toggle" id="lp-theme" aria-label="Toggle light or dark theme" title="Toggle theme">◐</button>
     </nav>
   </div>
 </header>
+<script>
+(function () {
+  const root = document.documentElement;
+  const saved = localStorage.getItem("leanprof-theme");
+  if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved);
+  const btn = document.getElementById("lp-theme");
+  if (btn) btn.addEventListener("click", function () {
+    const dark = root.getAttribute("data-theme") === "dark" ||
+      (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+    const next = dark ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("leanprof-theme", next); } catch (e) {}
+  });
+})();
+</script>
 <main id="main">
 {{body}}
 </main>

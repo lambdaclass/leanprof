@@ -2,6 +2,10 @@
   <div class="lede">
     <h1>One stray reference, and <code>arr.push</code> copies the whole array.</h1>
     <div class="opening">{{opening}}</div>
+    <div class="install-bar">
+      <code id="hero-install">curl -sSfL https://raw.githubusercontent.com/lambdaclass/leanprof/main/scripts/install.sh | sh</code>
+      <button type="button" class="copy-btn" data-copy-target="hero-install" aria-label="Copy install command">Copy</button>
+    </div>
     <p class="cta">
       <a class="button" href="docs/guide/getting-started.html">Get started</a>
       <a class="button ghost" href="docs/profiles/mathlib-v4.35.0-all/index.html">Explore all 8,624 Mathlib modules</a>
@@ -24,6 +28,74 @@
       <pre class="code terminal"><code>{{explain}}</code></pre>
     </figure>
     <p class="note">Unedited output of leanprof on <a href="https://github.com/lambdaclass/leanprof/blob/main/Examples/CopyBug.lean">Examples/CopyBug.lean</a> from this repository. A normal profiler would show <code>buildWithHistory</code> as slow; only leanprof shows that 98% of its time is copying.</p>
+  </div>
+</section>
+
+<section class="chooser" id="choose">
+  <h2>What is slow in your Lean 4 project?</h2>
+  <p class="chooser-sub">Pick your bottleneck — zero changes to your Lake project, and leanprof restores your normal build afterwards.</p>
+  <div class="chooser-tabs" role="tablist" aria-label="Choose your bottleneck">
+    <button type="button" role="tab" aria-selected="true" data-tab="runtime">Slow executable</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="compile">Slow proofs &amp; tactics</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="build">Slow or OOM build</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="ci">CI &amp; benchmarks</button>
+  </div>
+  <div class="chooser-panels">
+    <div class="chooser-panel active" data-panel="runtime">
+      <div class="chooser-copy">
+        <h3>Find hidden copies, allocations, tasks &amp; retained leaks</h3>
+        <p>Sample CPU time with Lean names and <code>file:line</code>, count every shared <code>Array</code>/<code>String</code> copy, see the IR line that kept a second reference alive, and apply a proof-checked fix in an isolated git worktree.</p>
+        <p class="chooser-links"><a href="docs/guide/run-time.html">Run-time guide</a> · <a href="docs/guide/copies-and-allocations.html">Copies &amp; allocations</a> · <a href="docs/guide/fix.html">Auto-fix</a></p>
+      </div>
+      <div class="chooser-cmd">
+        <pre class="code"><code id="cmd-runtime"><span class="gp">$ </span>leanprof sample myapp -- args
+<span class="gp">$ </span>leanprof run --allocs myapp -- args
+<span class="gp">$ </span>leanprof explain
+<span class="gp">$ </span>leanprof fix --exe myapp -- args</code></pre>
+        <button type="button" class="copy-btn" data-copy-text="leanprof sample myapp -- args&#10;leanprof run --allocs myapp -- args&#10;leanprof explain&#10;leanprof fix --exe myapp -- args">Copy commands</button>
+      </div>
+    </div>
+    <div class="chooser-panel" data-panel="compile">
+      <div class="chooser-copy">
+        <h3>Exact tactic heartbeats, TC flame graphs &amp; <code>--why</code></h3>
+        <p>Measure every declaration, term, and tactic in exact heartbeats, rank a whole repo in two passes, inspect type-class backtracking flame graphs, export to Firefox Profiler, or let <code>fix --elab</code> tighten <code>simp</code> into <code>simp only</code>.</p>
+        <p class="chooser-links"><a href="docs/guide/compile-time.html">Compile-time guide</a> · <a href="docs/profiles/mathlib-v4.35.0-all/index.html">Live Mathlib explorer</a></p>
+      </div>
+      <div class="chooser-cmd">
+        <pre class="code"><code><span class="gp">$ </span>leanprof elab --heartbeats --why Foo.lean
+<span class="gp">$ </span>leanprof elab --project --two-pass --heartbeats
+<span class="gp">$ </span>leanprof fix --elab Foo.lean
+<span class="gp">$ </span>leanprof html</code></pre>
+        <button type="button" class="copy-btn" data-copy-text="leanprof elab --heartbeats --why Foo.lean&#10;leanprof elab --project --two-pass --heartbeats&#10;leanprof fix --elab Foo.lean&#10;leanprof html">Copy commands</button>
+      </div>
+    </div>
+    <div class="chooser-panel" data-panel="build">
+      <div class="chooser-copy">
+        <h3>Build critical path, slack, <code>-j</code> scaling &amp; peak RAM</h3>
+        <p>Wrap a real <code>lake build</code> to compute the critical path, per-module slack, transitive rebuild cost, simulated <code>-j</code> scaling, DAG-aware safe jobs under a RAM limit, Perfetto timelines, and transitively-reduced DOT graphs.</p>
+        <p class="chooser-links"><a href="docs/case-studies/build-memory.html">Build memory case study</a> · <a href="docs/guide/html-report.html">HTML Gantt report</a></p>
+      </div>
+      <div class="chooser-cmd">
+        <pre class="code"><code><span class="gp">$ </span>leanprof build-memory --mem-limit 8G \
+    --trace build.trace.json --dot deps.dot
+<span class="gp">$ </span>leanprof html</code></pre>
+        <button type="button" class="copy-btn" data-copy-text="leanprof build-memory --mem-limit 8G --trace build.trace.json --dot deps.dot&#10;leanprof html">Copy commands</button>
+      </div>
+    </div>
+    <div class="chooser-panel" data-panel="ci">
+      <div class="chooser-copy">
+        <h3>Noise-free paired verdicts, hardware instructions &amp; MCP</h3>
+        <p>Interleave plain binaries AB/BA until a 95% sequential sign-test settles (with Linux <code>perf_event_open</code> instructions), export to <code>leanprover/radar</code> JSONL, compare <code>LeanBench</code> JSON, or connect AI agents via <code>leanprof mcp</code>.</p>
+        <p class="chooser-links"><a href="docs/guide/ci-and-regressions.html">CI &amp; regressions</a> · <a href="docs/guide/experiment.html">Experiments</a> · <a href="docs/guide/live.html#mcp-server">MCP server</a></p>
+      </div>
+      <div class="chooser-cmd">
+        <pre class="code"><code><span class="gp">$ </span>leanprof measure-pair --base-rev main --exe myapp -- args
+<span class="gp">$ </span>leanprof judge .lake/leanprof/paired.json
+<span class="gp">$ </span>leanprof export-radar --out measurements.jsonl
+<span class="gp">$ </span>leanprof mcp</code></pre>
+        <button type="button" class="copy-btn" data-copy-text="leanprof measure-pair --base-rev main --exe myapp -- args&#10;leanprof judge .lake/leanprof/paired.json&#10;leanprof export-radar --out measurements.jsonl&#10;leanprof mcp">Copy commands</button>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -134,8 +206,70 @@
 
 <section class="compare" id="compare">
   <h2>How it compares</h2>
+  <div class="wins-grid">
+    <div class="win-card">
+      <p class="win-eyebrow">vs LeanProfiler</p>
+      <p class="win-big">Up to 10,000× lower probe cost</p>
+      <div class="bars">
+        <div class="bar-row"><span>leanprof</span><i style="width:1.5%" class="good"></i><b>5–8 ns</b></div>
+        <div class="bar-row"><span>LeanProfiler (1k→16k spans)</span><i style="width:100%" class="bad"></i><b>4.6–88.5 µs</b></div>
+      </div>
+      <p class="win-note">Constant overhead, subtracted at startup; LeanProfiler copies its event array on every span.</p>
+    </div>
+    <div class="win-card">
+      <p class="win-eyebrow">vs lean-source-profiler</p>
+      <p class="win-big">6–9× faster on whole projects</p>
+      <div class="bars">
+        <div class="bar-row"><span>leanprof (parallel)</span><i style="width:11%" class="good"></i><b>16.8 s</b></div>
+        <div class="bar-row"><span>lean-source-profiler (compact)</span><i style="width:68%" class="bad"></i><b>102.9 s</b></div>
+        <div class="bar-row"><span>lean-source-profiler (detailed)</span><i style="width:100%" class="bad"></i><b>152.3 s</b></div>
+      </div>
+      <p class="win-note">Batteries (263 files, same machine). Plus all 8,624 Mathlib modules live, <code>--why</code>, and <code>fix --elab</code>.</p>
+    </div>
+    <div class="win-card">
+      <p class="win-eyebrow">vs LeanBench</p>
+      <p class="win-big">5/5 slowdowns caught · 0/120 false alarms</p>
+      <div class="bars">
+        <div class="bar-row"><span>leanprof (2% slowdown)</span><i style="width:100%" class="good"></i><b>5 / 5 caught</b></div>
+        <div class="bar-row"><span>LeanBench (2% at 5% thr.)</span><i style="width:2%" class="bad"></i><b>0 / 5 caught</b></div>
+      </div>
+      <p class="win-note">On identical code: 0/120 false verdicts vs LeanBench's 21/120 (and 2× faster per verdict).</p>
+    </div>
+    <div class="win-card">
+      <p class="win-eyebrow">vs lakeprof · FlameTC · rust-leanwake · radar</p>
+      <p class="win-big">One tool replaces the entire stack</p>
+      <p class="win-note">Build critical path, slack, rebuild impact, <code>-j</code> scaling, Perfetto/DOT, TC synthesis flame graphs, <code>--two-pass</code>, <code>--firefox</code>, Linux <code>perf_event_open</code> instructions, and <code>export-radar</code> — plus hidden copies, proof-checked fixes, retained heap walks, live <code>top</code>, and MCP.</p>
+    </div>
+  </div>
   {{compare}}
 </section>
+
+<script>
+"use strict";
+(function () {
+  for (const btn of document.querySelectorAll(".copy-btn")) {
+    btn.addEventListener("click", async () => {
+      const target = btn.getAttribute("data-copy-target");
+      const text = target ? (document.getElementById(target) || {}).textContent || "" : btn.getAttribute("data-copy-text") || "";
+      try {
+        await navigator.clipboard.writeText(text.trim());
+        const old = btn.textContent;
+        btn.textContent = "Copied ✓";
+        setTimeout(() => { btn.textContent = old; }, 1600);
+      } catch (e) { /* clipboard blocked */ }
+    });
+  }
+  const tabs = [...document.querySelectorAll(".chooser-tabs [role=tab]")];
+  const panels = [...document.querySelectorAll(".chooser-panel")];
+  for (const t of tabs) {
+    t.addEventListener("click", () => {
+      const id = t.getAttribute("data-tab");
+      tabs.forEach((x) => x.setAttribute("aria-selected", String(x === t)));
+      panels.forEach((p) => p.classList.toggle("active", p.getAttribute("data-panel") === id));
+    });
+  }
+})();
+</script>
 
 <section class="docs-index" id="docs">
   <h2>Documentation</h2>
