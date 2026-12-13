@@ -2,9 +2,9 @@ import Lake
 open Lake DSL System
 
 package leanprof where
-  version := v!"0.1.0"
-  description := "Profiler for compiled Lean 4 programs: time per scope, hidden copies of shared arrays and strings, allocations, tasks and compile cost, with exact regression checks for CI"
-  keywords := #["profiler", "performance", "devtool", "cli", "benchmarking", "ci"]
+  version := v!"0.2.0"
+  description := "All-in-one profiler for Lean 4: nanosecond runtime probes, hidden array/string copies with IR causes and proof-checked fixes, parallel tactic-level compile profiling, build critical path and RAM, paired benchmarks, and MCP server"
+  keywords := #["profiler", "performance", "benchmarking", "flamegraph", "mathlib", "mcp", "devtool", "cli", "ci"]
   homepage := "https://lambdaclass.github.io/leanprof"
   license := "MIT"
   licenseFiles := #["LICENSE"]

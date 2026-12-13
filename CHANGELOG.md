@@ -6,6 +6,52 @@ versioning](https://semver.org); a release is a `vX.Y.Z` tag (see
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Build-graph critical path, scaling, and exports (`build-memory`)
+
+- `leanprof build-memory` now parses the module import DAG to compute the
+  build critical path, per-module slack, transitive rebuild impact, simulated
+  `-j 1..N` parallel scaling, and DAG-aware safe job counts (`graph_safe_jobs`).
+- Added `--trace FILE` (Perfetto / Chrome trace timeline) and `--dot FILE`
+  (transitively-reduced Graphviz DOT graph) on `build-memory`, plus an
+  interactive Gantt build timeline and scaling table in `leanprof html`
+  (which now also auto-discovers `build-memory.json`).
+
+### Compile-time profiling: two-pass, TC flame graph, Firefox export, and chunked sites
+
+- Added `elab --two-pass [N]` (fast compact pass to rank files, then deep
+  trace on the slowest `N` files), `elab --all-files` (profile every `.lean`
+  file in the repo), and `elab --firefox FILE` (Firefox Profiler v29 JSON export).
+- Added type-class synthesis flame tree (`tc_tree` from `Meta.synthInstance` /
+  `apply`, highlighting failed backtracking branches) and a chronological
+  compile timeline tab in `leanprof html`.
+- Added chunked, lazy-loaded static site export (`leanprof html --site DIR`,
+  native browser `.json.gz` decompression via `DecompressionStream('gzip')`,
+  and resumable batch publisher `scripts/publish-site.py`) powering the live
+  explorer for all 8,624 modules of Mathlib `v4.35.0` (261.55 G heartbeats,
+  532,932 declarations, 2.26 M exact ranges) and the client-side drag-and-drop
+  Report Viewer at `/viewer/`.
+
+### Ecosystem interop, Linux hardware instructions, and `@[profile]`
+
+- Added `leanprof export-radar` (`leanprover/radar` JSONL export for all report
+  kinds and `LeanBench` JSON), automatic `LeanBench` JSON comparison in
+  `compare` and `report-md --leanbench`, and multi-scope paired benchmarking
+  via `measure-pair --scopes A,B,…`.
+- Added zero-dependency Linux hardware instruction and cycle counting via
+  `perf_event_open` in `measure`, `measure-pair`, and `judge` (used with a
+  95% sequential sign-test interval in paired mode to settle overloaded runs).
+- Added `@[profile]` / `@[profile "name"]` definition macros (and `scoped`
+  `profiled def` under `open scoped Leanprof` without reserving `profiled`
+  globally).
+- Wired all new options (`two_pass`, `all_files`, `firefox`, `trace`, `dot`,
+  `scopes`) and the `export_radar` tool into `leanprof mcp`.
+- Fixed a C11 struct-padding comparison bug in `c/retained.inc.c` under
+  GCC `-O2` on Linux where `lpf_ret_step` padding bytes caused self-steps to
+  remain in `held_by` chains.
+- Migrated repository and documentation to `lambdaclass/leanprof`.
+
 ### `elab --why`: unfold your own wrapper first
 
 - A new finding, `wrapper`: when a declaration names a definition of the

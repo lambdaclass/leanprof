@@ -4,7 +4,7 @@
 [![Pages](https://github.com/lambdaclass/leanprof/actions/workflows/pages.yml/badge.svg)](https://lambdaclass.github.io/leanprof)
 [![Releases](https://img.shields.io/github/v/release/lambdaclass/leanprof)](https://github.com/lambdaclass/leanprof/releases)
 
-**[Website & Docs](https://lambdaclass.github.io/leanprof)** · **[Live Full-Mathlib Explorer (8,624 modules)](https://lambdaclass.github.io/leanprof/docs/profiles/mathlib-v4.35.0-all/index.html)** · **[How it compares](#how-it-compares)** · **[Quickstart](#quickstart)** · **[LambdaClass](https://lambdaclass.com)**
+**[Website & Docs](https://lambdaclass.github.io/leanprof)** · **[Live Full-Mathlib Explorer (8,624 modules)](https://lambdaclass.github.io/leanprof/docs/profiles/mathlib-v4.35.0-all/index.html)** · **[Report Viewer (drag & drop)](https://lambdaclass.github.io/leanprof/viewer/)** · **[Full Comparison](#how-it-compares)** · **[Quickstart](#quickstart)** · **[LambdaClass](https://lambdaclass.com)**
 
 > **Find out why your Lean 4 code is slow, and how to fix it.**
 >
@@ -62,7 +62,7 @@ reference turns a linear loop quadratic, and nothing in your code, your
 types, or a normal profiler tells you. leanprof shows each one: the line, how
 many, how many bytes, how much time, why the value was shared, and the fix.
 
-## Why leanprof, and not the alternatives
+## Why leanprof beats every other Lean 4 profiler
 
 Every other Lean 4 performance tool solves one slice of the problem —
 [LeanProfiler](https://github.com/lean-dojo/LeanProfiler) (manual spans),
@@ -72,13 +72,19 @@ Every other Lean 4 performance tool solves one slice of the problem —
 [FlameTC](https://github.com/hargoniX/Flame) (type-class flame graphs),
 [lakeprof](https://github.com/Kha/lakeprof) (build critical paths),
 [radar](https://github.com/leanprover/radar) (CI history), and samply/perf
-(raw C sampling). **leanprof replaces the local stack in one tool** — matching
-their core capabilities (build critical paths & `-j` scaling, two-pass compile
-profiling, type-class synthesis flame graphs, compile timelines, Firefox
-Profiler & Perfetto traces, Radar JSONL export, multi-scope paired benchmarks,
-and Linux hardware instruction counts), while adding the Lean-specific runtime
-costs, root-cause explanations, and proof-checked fixes that **no other tool
-has**.
+(raw C sampling). **leanprof replaces the entire local & CI stack in one tool**
+and beats each one on measured speed, accuracy, or root-cause depth
+([full 9-tool comparison matrix →](#how-it-compares)):
+
+| Replacing | Why **leanprof** wins |
+|---|---|
+| **LeanProfiler** | **5–8 ns** Mac / **23 ns** Linux probe overhead vs **4.6–88.5 µs** (up to **10,000× lower**), zero code changes needed (`--auto`), plus hidden copies, IR causes & auto-fixes. |
+| **lean-source-profiler** | **6–9× faster** on whole projects (**17 s** vs **103–152 s** on Batteries), **all 8,624 Mathlib modules hosted live**, plus `--why` root causes, `fix --elab`, and TC flame graphs. |
+| **LeanBench** | Caught 2% slowdowns **5/5** with **0/120** false positives (vs **0/5** and **21/120** false positives at 5%), plus `--scopes`, Linux hardware instructions, and `LeanBench` JSON interop. |
+| **lakeprof** | Build critical path, per-module slack, rebuild impact, `-j` scaling, Perfetto & DOT exports — **plus** per-module peak RAM, DAG-aware safe `-j`, and an interactive Gantt timeline. |
+| **FlameTC / rust-leanwake** | Type-class synthesis flame graphs (`tc_tree` highlighting backtracking failures), `--two-pass` ranking, `--firefox` export, and chronological compile timelines built in. |
+| **radar / samply / perf** | Lean-demangled names + `file:line`, deep-recursion stack reconstruction, direct Linux `perf_event_open` instructions, and `export-radar` JSONL output. |
+| **Only in leanprof** | Exact shared-array/string copies with IR root cause & proof-checked auto-fixes (`fix`, `experiment`), retained heap walks, live `top` + flight recorder, client-side [Report Viewer](https://lambdaclass.github.io/leanprof/viewer/), and an MCP server for AI agents. |
 
 **The costs specific to Lean, which no other profiler sees**
 

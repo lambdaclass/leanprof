@@ -554,6 +554,7 @@ typedef struct {
     void *id;                   /* the site (tracked), the closure's code (closures), or NULL */
     uint8_t kind;
     uint8_t tracked;
+    uint8_t pad[6];             /* explicit zeroed padding: struct copies & memcmp/hash must see no holes */
 } lpf_ret_step;
 
 #define LP_RET_STEPS 4
@@ -562,6 +563,7 @@ typedef struct {
 typedef struct {
     void *where;                /* LR_GLOBAL: the global's address; LR_STACK: the function's pc */
     uint8_t root, n, elided;
+    uint8_t pad[5];             /* explicit zeroed padding */
     lpf_ret_step step[LP_RET_STEPS];
 } lpf_ret_path;
 
@@ -766,18 +768,18 @@ static uint32_t lpf_ret_intern(lpf_ret_graph *g, const lpf_ret_path *p) {
     return (uint32_t)g->npaths++;
 }
 
+static inline int lpf_ret_step_eq(const lpf_ret_step *a, const lpf_ret_step *b) {
+    return a->id == b->id && a->kind == b->kind && a->tracked == b->tracked;
+}
+
 static inline lpf_ret_step lpf_ret_step_of(const lpf_ret_graph *g, uint32_t i) {
-    lpf_ret_step s;
-    memset(&s, 0, sizeof s);
-    s.kind = g->nodes[i].kind;
-    s.tracked = g->nodes[i].site != 0;
-    s.id = g->nodes[i].sid;
+    lpf_ret_step s = { g->nodes[i].sid, g->nodes[i].kind, (uint8_t)(g->nodes[i].site != 0), {0, 0, 0, 0, 0, 0} };
     return s;
 }
 
 static uint32_t lpf_ret_extend(lpf_ret_graph *g, uint32_t pid, lpf_ret_step s) {
     lpf_ret_path p = g->paths[pid];
-    if (p.n > 0 && memcmp(&p.step[p.n - 1], &s, sizeof s) == 0) return pid; /* runs of one kind of holder */
+    if (p.n > 0 && lpf_ret_step_eq(&p.step[p.n - 1], &s)) return pid; /* runs of one kind of holder */
     if (p.n == LP_RET_STEPS) {
         memmove(&p.step[0], &p.step[1], (LP_RET_STEPS - 1) * sizeof(lpf_ret_step));
         p.n--;
@@ -1310,7 +1312,7 @@ static __attribute__((noinline)) lpf_ret_walk *lpf_ret_walk_now(const char *when
         uint32_t pid = nd->path;
         lpf_ret_step me = lpf_ret_step_of(&g, (uint32_t)i);
         const lpf_ret_path *own = &g.paths[pid];
-        if (own->n > 0 && memcmp(&own->step[own->n - 1], &me, sizeof me) == 0) {
+        if (own->n > 0 && lpf_ret_step_eq(&own->step[own->n - 1], &me)) {
             if (g.strip[pid] == LP_NONE) {
                 lpf_ret_path p = *own;
                 memset(&p.step[p.n - 1], 0, sizeof(lpf_ret_step));
