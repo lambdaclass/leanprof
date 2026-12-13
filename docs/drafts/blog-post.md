@@ -264,13 +264,18 @@ fails the job.
   says how many events were dropped.
 
 leanprof works on Lean 4.34 and later, and is tested on 4.34.1 and 4.35.0 on
-macOS arm64 and Linux x86-64. It's early. To try it on your own project:
+macOS arm64 and Linux x86-64. Prebuilt binaries ship on GitHub Releases. To try
+it on your own project:
 
-```
-git clone https://github.com/lambdaclass/leanprof
-sh leanprof/scripts/install.sh
+```sh
+curl -sSfL https://raw.githubusercontent.com/lambdaclass/leanprof/main/scripts/install.sh | sh
 cd your-project && leanprof run yourapp -- args && leanprof explain
 ```
+
+Explore live:
+- Docs & benchmarks: https://lambdaclass.github.io/leanprof/
+- Full Mathlib `v4.35.0` compile-time explorer (all 8,624 modules, 262 GHB, 2.26M exact ranges): https://lambdaclass.github.io/leanprof/docs/profiles/mathlib-v4.35.0-all/index.html
+- Zero-install browser report viewer (drag & drop any `report.json` or `elab.json`): https://lambdaclass.github.io/leanprof/viewer/
 
 ---
 

@@ -46,8 +46,17 @@ graphs), build critical path / slack / `-j` scaling / peak RAM (`build-memory`),
 compile heartbeats, and an MCP server (`leanprof mcp`).
 
 Interactive compile-time explorer for **all 8,624 modules of Mathlib `v4.35.0`**
-(261.55 G heartbeats, 532,932 declarations, 2.26 M exact ranges):
+(261.55 G heartbeats, 532,932 declarations, 2.26 M exact ranges, with instant `/` jump-to-module search):
 https://lambdaclass.github.io/leanprof/docs/profiles/mathlib-v4.35.0-all/index.html
+
+Zero-install browser viewer (drop any `report.json` / `elab.json`, 100% client-side):
+https://lambdaclass.github.io/leanprof/viewer/
+
+Install (prebuilt binaries for macOS arm64/x86-64 and Linux x86-64/arm64, or build from source):
+
+```sh
+curl -sSfL https://raw.githubusercontent.com/lambdaclass/leanprof/main/scripts/install.sh | sh
+```
 
 Limits:
 
