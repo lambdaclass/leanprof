@@ -350,10 +350,11 @@ def readme_section(readme, heading):
 
 
 def readme_opening(readme):
-    m = re.search(r"((?:^> .*\n?)+)", readme, re.M)
+    m = re.search(r"((?:^>.*\n?)+)", readme, re.M)
     if not m:
         sys.exit("README.md does not open with a quoted paragraph")
-    return "\n".join(line[2:] for line in m.group(1).strip().split("\n"))
+    return "\n".join(line[2:] if line.startswith("> ") else (line[1:] if line.startswith(">") else line)
+                     for line in m.group(1).strip().split("\n"))
 
 
 def inline_md(text, out):
