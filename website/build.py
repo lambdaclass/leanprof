@@ -245,7 +245,6 @@ def page(out, title, description, body, active=None, body_class=""):
     for section, first in (("Docs", "docs/guide/getting-started.html"),
                            ("Case studies", "docs/case-studies/lean-compiler-backend.html"),
                            ("Benchmarks", "bench/README.html"),
-                           ("Blog", "blog/index.html"),
                            ("Mathlib Explorer", "docs/profiles/mathlib-v4.35.0-all/index.html"),
                            ("Viewer", "viewer/index.html")):
         cur = ' aria-current="true"' if active == section else ""
@@ -463,27 +462,6 @@ def build_viewer(outdir):
                             body, active="Viewer", body_class="viewer"))
 
 
-def build_blog(outdir):
-    src = "docs/blog/leanprof.md"
-    out = "blog/index.html"
-    text = (ROOT / src).read_text()
-    title, body = render(text, src, out)
-    byline = '<p class="meta">LambdaClass Engineering · December 2026 · <a href="https://github.com/lambdaclass/leanprof/releases/tag/v0.2.1">leanprof v0.2.1</a></p>'
-    body = re.sub(r"(</h1>)", r"\1\n" + byline, body, count=1)
-    content = (
-        '<div class="blog-wrap">'
-        '<article class="prose narrow">\n'
-        f"{body}\n"
-        '<footer class="docfoot">'
-        f'<p><a href="{BLOB}{src}">Source on GitHub</a> · '
-        '<a href="../index.html">Back to leanprof</a></p>'
-        '</footer></article></div>'
-    )
-    title_plain = title.replace("`", "") if title else "Blog"
-    write(outdir, out, page(out, f"{title_plain} · leanprof", first_paragraph(text), content,
-                            active="Blog", body_class="blog"))
-
-
 def build(outdir):
     if outdir.exists():
         shutil.rmtree(outdir)
@@ -493,7 +471,6 @@ def build(outdir):
             build_doc(p, outdir)
     build_landing(outdir)
     build_viewer(outdir)
-    build_blog(outdir)
     shutil.copytree(ROOT / "docs" / "images", outdir / "docs" / "images")
     # the published profiles: pages made by `leanprof html` and their reports, served as they are
     shutil.copytree(ROOT / "docs" / "profiles", outdir / "docs" / "profiles",
@@ -511,7 +488,6 @@ def build(outdir):
           .replace('href="favicon.svg"', 'href="/leanprof/favicon.svg"')
           .replace('href="docs/', 'href="/leanprof/docs/').replace('href="bench/', 'href="/leanprof/bench/')
           .replace('href="viewer/', 'href="/leanprof/viewer/')
-          .replace('href="blog/', 'href="/leanprof/blog/')
           .replace('href="index.html"', 'href="/leanprof/"'))
     n = sum(1 for _ in outdir.rglob("*.html"))
     print(f"built {n} pages into {outdir}")
